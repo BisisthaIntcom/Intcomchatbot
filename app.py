@@ -609,19 +609,9 @@ st.markdown("</div>", unsafe_allow_html=True)
 # ── Input card ────────────────────────────────────────────────────────────────
 st.markdown('<div class="ic-input-card">', unsafe_allow_html=True)
 
-# Voice + image side by side
-v_col, i_col = st.columns(2)
-
-with v_col:
-    st.markdown('<div class="ic-input-label">🎙 Voice — speak your question</div>', unsafe_allow_html=True)
-    audio_data = st.audio_input("", key="voice_input", label_visibility="collapsed")
-
-with i_col:
-    st.markdown('<div class="ic-input-label">🖼 Image — attach a screenshot or document</div>', unsafe_allow_html=True)
-    image_file = st.file_uploader(
-        "", type=["png", "jpg", "jpeg", "webp"],
-        key="img_upload", label_visibility="collapsed",
-    )
+# Voice and image input are disabled for now
+audio_data = None
+image_file = None
 
 st.markdown("</div>", unsafe_allow_html=True)  # /ic-input-card
 

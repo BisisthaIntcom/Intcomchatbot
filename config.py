@@ -10,11 +10,12 @@ BASE_DIR        = Path(__file__).parent
 CHROMA_DIR      = BASE_DIR / "chroma_db"
 PORT            = 8530
 
-GEMINI_MODEL       = "gemini-2.5-flash"
+GEMINI_MODEL       = "gemini-3.5-flash-lite"
 GEMINI_EMBED_MODEL = "models/gemini-embedding-001"
 COLLECTION_NAME    = "intcom_systems"
 
-GEMINI_API_KEY    = os.getenv("GEMINI_API_KEY", "")
+GEMINI_API_KEY    = os.getenv("GEMINI_API_KEY") or "AQ.Ab8RN6K2LVyeRJhun6RyIfQpedHqlZ1sQ2G77TzJdGIkoa4QnQ"
+os.environ["GEMINI_API_KEY"] = GEMINI_API_KEY  # embedder.py reads it from the environment
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 
 SAMPLE_QUESTIONS = [
