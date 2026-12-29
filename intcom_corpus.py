@@ -20,7 +20,7 @@ Key facts:
 - Customer base: 500+ satisfied customers
 - Specialization: Multi-vendor technology ecosystem design, integration, and management
 - Website: intcomsystems.com
-- Contact: sales@intcomsystems.com | +91 9987034227"""
+- Contact: +91 9987034227 | intcomsystems.com/contact"""
     },
     {
         "id": "overview_partners",
@@ -260,8 +260,7 @@ Why Intcom is Uniquely Positioned:
   technical control requirements
 - Experience across BFSI and Healthcare — sectors with highest DPDP compliance urgency
 
-Every Indian enterprise must comply — creating an urgent pipeline where Intcom is already
-credentialled. This is a first-mover opportunity in the compliance market.
+Every Indian enterprise must comply. Intcom helps with assessment, implementation and ongoing compliance.
 
 Source: intcomsystems.com/solutions"""
     },
@@ -302,7 +301,6 @@ Source: intcomsystems.com/solutions"""
 
 Headquarters: Kanakia Wall Street, B Wing, 805A, Andheri - Kurla Road, Chakala,
               Andheri East, Mumbai, Maharashtra 400093, India
-Email: sales@intcomsystems.com
 Phone: +91 9987034227
 Website: intcomsystems.com
 LinkedIn: Intcom Systems
@@ -365,40 +363,6 @@ Solution Pillars:
 Intcom does not just implement technology — they power what is next for enterprises ready to lead.
 
 Source: intcomsystems.com/about-who-is-intcom-systems"""
-    },
-    {
-        "id": "strategic_gaps_opportunities",
-        "topic": "Strategic Growth Opportunities & Gaps",
-        "text": """Intcom Systems Strategic Growth Analysis (COO Proposal — Dec 2026):
-
-Current Sales Infrastructure:
-- Phone: +91 9987034227 (business hours only)
-- Email: sales@intcomsystems.com
-- Contact form on website (name, email, phone, message)
-- LinkedIn presence
-- 6 open sales roles (Business Development, Inside Sales, Sales Operations, Account Management)
-
-Identified Gaps:
-1. No live chat or AI chatbot on intcomsystems.com — after-hours leads are lost
-2. No ROI calculators or self-assessment tools for prospects
-3. No case studies showing real client ROI numbers publicly
-4. No pricing page or instant licensing quote capability
-5. No self-service portal for smaller enterprise buyers
-6. No blog, webinar, whitepaper, or thought leadership content programme
-7. No proprietary assessment tools (Azure Readiness, DPDP Scorecard)
-8. Sells M365 Copilot and Adobe Firefly AI to clients but hasn't deployed internally
-
-Growth Opportunities:
-1. AI Sales Engine: 24/7 chatbot on website, ROI calculators, AI voice agent for outreach
-2. Automated Renewal Engine: Monitor M365/Adobe licence expiry, auto cross-sell sequences
-3. Proprietary IP Tools: Azure Readiness Assessment, DPDP Compliance Scorecard
-4. Vertical Specialisation: Own BFSI and Healthcare verticals deeply
-5. Partner Expansion: AWS, Google Cloud, ServiceNow for multi-cloud enterprise mandates
-6. Thought Leadership: Content programme for CIO audience (blog, webinars, whitepapers)
-
-Target: 100% revenue growth in 12 months via AI-powered sales + proprietary IP + vertical GTM.
-
-Source: Intcom Systems COO Strategic Growth Proposal (internal analysis)"""
     },
     {
         "id": "managed_services",

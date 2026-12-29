@@ -1,3 +1,4 @@
-streamlit>=1.56.0
+streamlit>=1.69.0
 openai>=1.60.0
 python-dotenv>=1.0.0
+markdown-it-py[linkify]>=3.0.0
