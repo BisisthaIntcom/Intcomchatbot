@@ -1,17 +1,23 @@
 """
-Intcom Systems RAG Chatbot — Multimodal (text + voice + image)
-Run:  python ingest.py  →  streamlit run app.py --server.port 8530
+Intcom Systems RAG Chatbot — voice + text, answered by Grok on Azure
+Run:  streamlit run app.py --server.port 8530
 """
 from __future__ import annotations
-import base64
-import hashlib
+import html
+import json
+import re
 import sys
+import uuid
 from pathlib import Path
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 sys.path.insert(0, str(Path(__file__).parent))
-from config import CHROMA_DIR, COLLECTION_NAME, GEMINI_MODEL, GEMINI_API_KEY, SAMPLE_QUESTIONS
+from config import GROK_API_KEY, GROK_BASE_URL, GROK_DEPLOYMENT, SAMPLE_QUESTIONS
+from intcom_corpus import CORPUS
+
+voice_input = components.declare_component("voice_input", path=str(Path(__file__).parent / "voice_input"))
 
 # ── Page config ───────────────────────────────────────────────────────────────
 st.set_page_config(
@@ -276,29 +282,16 @@ section[data-testid="stSidebar"] .block-container { padding: 0.5rem 1rem 1rem !i
 
 
 # ── Resource loading ──────────────────────────────────────────────────────────
-@st.cache_resource(show_spinner="Loading knowledge base …")
-def load_collection():
-    import chromadb
-    from embedder import GeminiEmbedder
-    client = chromadb.PersistentClient(path=str(CHROMA_DIR))
-    ef  = GeminiEmbedder(task_type="RETRIEVAL_DOCUMENT")
-    qef = GeminiEmbedder(task_type="RETRIEVAL_QUERY")
-    try:
-        col = client.get_collection(name=COLLECTION_NAME, embedding_function=ef)
-        return col, qef, None
-    except Exception as e:
-        return None, None, str(e)
-
 @st.cache_resource(show_spinner=False)
-def load_gemini():
-    import google.genai as genai
-    return genai.Client(api_key=GEMINI_API_KEY)
+def load_grok():
+    from openai import OpenAI
+    return OpenAI(api_key=GROK_API_KEY, base_url=GROK_BASE_URL, timeout=60)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 def _md_to_html(text: str) -> str:
     """Minimal markdown → HTML for chat bubble rendering."""
-    import re
+    text = html.escape(text, quote=False)
     # Bold
     text = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', text)
     # Bullets
@@ -317,78 +310,102 @@ def _md_to_html(text: str) -> str:
             out.append(line + '<br>' if line.strip() else '<br>')
     if in_ul:
         out.append('</ul>')
-    return ''.join(out).rstrip('<br>')
+    return ''.join(out).removesuffix('<br>')
 
 
-def transcribe_audio(gemini_client, audio_bytes: bytes) -> str:
-    """Send WAV bytes to Gemini 2.5 Flash and get transcription."""
-    audio_b64 = base64.b64encode(audio_bytes).decode()
-    resp = gemini_client.models.generate_content(
-        model=GEMINI_MODEL,
-        contents=[{
-            "parts": [
-                {"text": "Transcribe this audio exactly as spoken. Return only the transcription text, nothing else."},
-                {"inline_data": {"mime_type": "audio/wav", "data": audio_b64}},
-            ]
-        }],
-    )
-    return (resp.text or "").strip()
+def _speech_text(text: str) -> str:
+    """Strip markdown so the voice doesn't read out symbols."""
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"^\s*(?:[-*•]|#+)\s+", "", text, flags=re.M)
+    return re.sub(r"[*`#]", "", text).strip()
 
 
-def rag_answer(
-    question: str,
-    col, qef,
-    gemini_client,
-    image_b64: str | None = None,
-    image_mime: str = "image/jpeg",
-    n_results: int = 5,
-) -> dict:
-    """RAG pipeline with optional image context (multimodal)."""
-    # 1. Retrieve relevant chunks
-    q_emb   = qef([question])
-    results = col.query(query_embeddings=q_emb, n_results=n_results)
-    docs    = results["documents"][0]
-    metas   = results["metadatas"][0]
+def voice_player(text: str, answer_id: str, autoplay: bool) -> None:
+    """Speak an answer with the browser's own voice (free, no extra API calls)."""
+    data = json.dumps(
+        {"text": _speech_text(text), "id": answer_id, "autoplay": autoplay}
+    ).replace("<", "\\u003c")
+    st.iframe("""
+<style>
+  body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; }
+  button { background:#EFF6FF; border:1px solid #BFDBFE; color:#1D4ED8;
+           border-radius:6px; padding:6px 12px; font-size:12px; cursor:pointer; }
+  #note { font-size:12px; color:#C2410C; }
+</style>
+<span id="btns" hidden>
+  <button id="play">🔊 Play answer</button> <button id="stop">⏹ Stop</button>
+</span>
+<span id="note"></span>
+<script>
+const d = __DATA__, top_ = window.parent, synth = top_.speechSynthesis;
+const note = document.getElementById("note");
+function speak() {
+  synth.cancel();
+  // Short pieces: Chrome cuts off long utterances after about 15 seconds.
+  const parts = d.text.split(/(?<=[.!?।])\\s+|\\n+/).filter(p => p.trim());
+  for (const p of parts) {
+    const u = new top_.SpeechSynthesisUtterance(p);
+    u.lang = /[\\u0900-\\u097F]/.test(p) ? "hi-IN" : "en-IN";
+    synth.speak(u);
+  }
+}
+if (!synth) {
+  note.textContent = "This browser cannot speak answers.";
+} else {
+  document.getElementById("play").onclick = speak;
+  document.getElementById("stop").onclick = () => synth.cancel();
+  // Go quiet when the user clears the chat.
+  top_.document.addEventListener("click", e => {
+    if (e.target.closest('.st-key-clear')) synth.cancel();
+  }, true);
+  if (d.text) {
+    document.getElementById("btns").hidden = false;
+    if (d.autoplay && top_.__icSpoken !== d.id) { top_.__icSpoken = d.id; speak(); }
+  }
+}
+</script>""".replace("__DATA__", data), height=40)
 
-    if not docs:
-        return {
-            "answer": "I don't have enough information to answer that confidently.",
-            "sources": [],
-            "fallback": True,
-        }
 
-    context = "\n\n---\n\n".join(
-        f"[{m.get('topic', 'General')}]\n{d}" for d, m in zip(docs, metas)
-    )
-    topics = list(dict.fromkeys(m.get("topic", "") for m in metas))
+_STOP = set("a an and are at by can do does for from how i in intcom is it of on or our "
+            "systems the their they to us we what where which who with you your".split())
 
-    # 2. Build system prompt
+
+def _topics(question: str, answer: str, n: int = 3) -> list[str]:
+    """Knowledge-base topics that share the most words with the question and answer."""
+    def words(t):
+        return set(re.findall(r"\w{3,}", t.lower())) - _STOP
+    q, a = words(question), words(answer)
+    scored = []
+    for e in CORPUS:
+        w = words(e["topic"] + " " + e["text"])
+        scored.append((3 * len(q & w) + len(a & w), e["topic"]))
+    scored.sort(key=lambda x: -x[0])
+    return list(dict.fromkeys(t for score, t in scored[:n] if score))
+
+
+def rag_answer(question: str, client) -> dict:
+    """Answer from the knowledge base. It is small, so Grok gets all of it."""
+    context = "\n\n---\n\n".join(f"[{e['topic']}]\n{e['text']}" for e in CORPUS)
     system = (
-        "You are the official AI assistant for Intcom Systems — Mumbai's authorised Microsoft, "
+        "You are the official AI voice assistant for Intcom Systems, Mumbai's authorised Microsoft, "
         "Adobe, Sophos and Palo Alto Networks reseller with 28+ years of IT integration experience "
         "and 500+ enterprise clients.\n\n"
-        "Answer using ONLY the context below (and the image if provided). "
-        "Be specific and professional. Use short bullet points for lists. "
+        "Answer using ONLY the context below. Your answer is read aloud, so be specific, professional "
+        "and brief. Use short bullet points only for lists. Reply in the language of the question. "
         "If context is insufficient, direct the user to sales@intcomsystems.com or +91 9987034227.\n\n"
         f"KNOWLEDGE BASE CONTEXT:\n{context}"
     )
-
-    # 3. Build contents — inject image if present
-    user_parts: list = []
-    if image_b64:
-        user_parts.append({"inline_data": {"mime_type": image_mime, "data": image_b64}})
-    user_parts.append({"text": question})
-
-    resp = gemini_client.models.generate_content(
-        model=GEMINI_MODEL,
-        contents=[
-            {"role": "user",  "parts": [{"text": f"Instructions:\n{system}"}]},
-            {"role": "model", "parts": [{"text": "Understood. Ready to assist."}]},
-            {"role": "user",  "parts": user_parts},
+    resp = client.chat.completions.create(
+        model=GROK_DEPLOYMENT,
+        messages=[
+            {"role": "system", "content": system},
+            {"role": "user", "content": question},
         ],
     )
-    answer = resp.text.strip()
-    # Detect when Gemini itself says it can't help → route to representative
+    answer = (resp.choices[0].message.content or "").strip()
+    if not answer:
+        raise RuntimeError("Grok returned an empty answer. Please ask again.")
+    # Detect when the model itself says it can't help → route to representative
     _fallback_signals = (
         "don't have information",
         "do not have information",
@@ -402,11 +419,11 @@ def rag_answer(
         "reach out to",
     )
     is_fallback = any(sig in answer.lower() for sig in _fallback_signals)
-    return {"answer": answer, "sources": topics, "fallback": is_fallback}
+    return {"answer": answer, "sources": _topics(question, answer), "fallback": is_fallback}
 
 
 # ── Session state ─────────────────────────────────────────────────────────────
-for k, v in [("messages", []), ("pending_q", ""), ("last_audio_id", None)]:
+for k, v in [("messages", []), ("pending_q", ""), ("last_voice_id", None)]:
     if k not in st.session_state:
         st.session_state[k] = v
 
@@ -451,7 +468,6 @@ with st.sidebar:
     if st.button("Clear conversation", key="clear"):
         st.session_state.messages  = []
         st.session_state.pending_q = ""
-        st.session_state.last_audio_id = None
     st.markdown("</div>", unsafe_allow_html=True)
 
     st.markdown("""
@@ -514,24 +530,22 @@ st.markdown("""
   <div class="ic-page-icon">💬</div>
   <div>
     <h2>AI Knowledge Assistant</h2>
-    <p>Ask via text, voice or image — powered by Gemini 2.5 Flash + ChromaDB RAG</p>
+    <p>Ask by voice or text, or pick a question — powered by Grok</p>
   </div>
 </div>
 """, unsafe_allow_html=True)
 
 # Load resources
-col_obj, qef_obj, err = load_collection()
-if err:
-    st.error(f"Knowledge base not ready. Run `python ingest.py` first.\n\n`{err}`")
+_missing = [k for k, v in (("GROK_API_KEY", GROK_API_KEY), ("GROK_BASE_URL", GROK_BASE_URL),
+                           ("GROK_DEPLOYMENT", GROK_DEPLOYMENT)) if not v]
+if _missing:
+    st.error(f"Missing in your env file: {', '.join(_missing)}. Put the env file next to app.py "
+             "or in Desktop/Research, then restart the app.")
     st.stop()
-if not GEMINI_API_KEY:
-    st.error("GEMINI_API_KEY missing. Check TPF `.env` path in `config.py`.")
-    st.stop()
-gemini = load_gemini()
+grok = load_grok()
 
-chunk_count = col_obj.count()
 st.markdown(
-    f'<div class="ic-kb-badge">🔍 {chunk_count} chunks indexed · intcomsystems.com · Gemini 2.5 Flash · Multimodal</div>',
+    f'<div class="ic-kb-badge">🔍 {len(CORPUS)} topics · intcomsystems.com · Grok</div>',
     unsafe_allow_html=True,
 )
 
@@ -545,13 +559,13 @@ if not st.session_state.messages:
       <p style="font-size:0.9rem;font-weight:600;color:#64748B;margin:0;">
         Ask anything about Intcom Systems</p>
       <p style="font-size:0.76rem;margin:0;">
-        Type · speak · or attach an image below</p>
+        Tap the mic and speak, type below, or click a suggested question</p>
     </div>
     """, unsafe_allow_html=True)
 
 for msg in st.session_state.messages:
     if msg["role"] == "user":
-        content = msg["content"]
+        content = html.escape(msg["content"], quote=False)
         img_html = ""
         if msg.get("image_b64"):
             mime = msg.get("image_mime", "image/jpeg")
@@ -609,9 +623,17 @@ st.markdown("</div>", unsafe_allow_html=True)
 # ── Input card ────────────────────────────────────────────────────────────────
 st.markdown('<div class="ic-input-card">', unsafe_allow_html=True)
 
-# Voice and image input are disabled for now
-audio_data = None
-image_file = None
+voice = voice_input(key="voice", default=None)
+read_aloud = st.toggle("🔊 Read answers aloud", value=True, key="read_aloud")
+
+_last = st.session_state.messages[-1] if st.session_state.messages else {}
+if _last.get("role") != "assistant":
+    _last = {}
+voice_player(_last.get("content", ""), _last.get("id", ""), _last.get("speak", False))
+
+typed_q = st.chat_input("Type your question here …")
+if typed_q:
+    st.session_state.pending_q = typed_q
 
 st.markdown("</div>", unsafe_allow_html=True)  # /ic-input-card
 
@@ -620,7 +642,7 @@ st.markdown("""
 <div style="display:flex;align-items:center;justify-content:space-between;
             margin-top:0.5rem;flex-wrap:wrap;gap:0.5rem;">
   <div class="ic-footer" style="margin:0;">
-    Gemini 2.5 Flash · ChromaDB · Multimodal RAG ·
+    Grok ·
     <a href="https://intcomsystems.com" target="_blank">intcomsystems.com</a>
   </div>
   <a href="tel:+919987034227" style="
@@ -636,81 +658,40 @@ st.markdown("""
 st.markdown("</div>", unsafe_allow_html=True)  # /ic-wrap
 
 # ── Handle submission ─────────────────────────────────────────────────────────
-question   = st.session_state.pending_q.strip()
-image_b64  = None
-image_mime = "image/jpeg"
-is_voice   = False
+question = st.session_state.pending_q.strip()
+is_voice = False
 
-# Determine what was submitted
-triggered = bool(question)
-
-# Audio recorded? Use content hash so reruns don't re-trigger the same clip.
-if audio_data is not None:
-    _raw = audio_data.getvalue()
-    _audio_hash = hashlib.md5(_raw).hexdigest()
-    if _audio_hash != st.session_state.last_audio_id:
-        st.session_state.last_audio_id = _audio_hash
-        st.session_state["_voice_bytes"] = _raw
-        triggered = True
-        is_voice  = True
-
-# Image attached?
-if image_file is not None:
-    img_bytes    = image_file.read()
-    image_b64    = base64.b64encode(img_bytes).decode()
-    image_mime   = image_file.type or "image/jpeg"
-    if not question and not is_voice:
-        question = "Please describe and analyse this image in the context of Intcom Systems."
-    triggered = True
-
-if triggered and (question or is_voice):
-    st.session_state.pending_q = ""
-
-    # Transcribe voice if needed
-    if is_voice:
-        _voice_raw = st.session_state.get("_voice_bytes", b"")
-        if not _voice_raw:
-            st.warning("No audio captured — please record again.")
-            st.stop()
-        with st.spinner("🎙 Transcribing your voice …"):
-            try:
-                question = transcribe_audio(gemini, _voice_raw)
-            except Exception as _e:
-                st.error(f"Transcription failed: {_e}")
-                st.stop()
-        if not question:
-            st.warning("Could not detect speech — please record again or choose a suggested question below.")
-            st.stop()
-
+# The voice widget keeps returning its last result on reruns, so use each one once.
+if voice and voice["id"] != st.session_state.last_voice_id:
+    st.session_state.last_voice_id = voice["id"]
     if not question:
+        question = voice["text"].strip()
+        is_voice = True
+
+if question:
+    st.session_state.pending_q = ""
+    try:
+        with st.spinner("Finding the answer …"):
+            result = rag_answer(question, grok)
+    except Exception as e:
+        hint = {
+            "AuthenticationError": "Azure rejected the key. Check GROK_API_KEY in your env file.",
+            "NotFoundError": "Azure can't find this deployment. Check GROK_DEPLOYMENT and GROK_BASE_URL.",
+            "APIConnectionError": "Can't reach Azure. Check GROK_BASE_URL and your internet connection.",
+            "RateLimitError": "Azure's usage limit was reached. Wait a minute and try again.",
+        }.get(type(e).__name__, str(e).replace(GROK_API_KEY, "***")[:300])
+        st.error(f"Could not answer “{question}”. {hint}")
         st.stop()
 
-    # Save user message
-    user_msg = {
-        "role":       "user",
-        "content":    question,
-        "voice":      is_voice,
-        "image_b64":  image_b64,
-        "image_mime": image_mime,
-    }
-    st.session_state.messages.append(user_msg)
-
-    # RAG answer
-    mode_label = []
-    if is_voice:    mode_label.append("voice")
-    if image_b64:   mode_label.append("image")
-    spinner_msg = f"Searching Intcom knowledge base ({', '.join(mode_label) or 'text'}) …"
-
-    with st.spinner(spinner_msg):
-        result = rag_answer(
-            question, col_obj, qef_obj, gemini,
-            image_b64=image_b64, image_mime=image_mime,
-        )
-
-    st.session_state.messages.append({
-        "role":     "assistant",
-        "content":  result["answer"],
-        "sources":  result["sources"],
-        "fallback": result.get("fallback", False),
-    })
+    st.session_state.messages += [
+        {"role": "user", "content": question, "voice": is_voice},
+        {
+            "role":     "assistant",
+            "content":  result["answer"],
+            "sources":  result["sources"],
+            "fallback": result["fallback"],
+            "id":       uuid.uuid4().hex,
+            "speak":    read_aloud,
+        },
+    ]
     st.rerun()

@@ -2,21 +2,25 @@ from pathlib import Path
 from dotenv import load_dotenv
 import os
 
-# Load API keys from TPF project .env
-TPF_ENV = Path(r"C:\Users\SG0705302\Desktop\TPF\coforge.codeinsightai-re\.env")
-load_dotenv(TPF_ENV)
+BASE_DIR = Path(__file__).parent
 
-BASE_DIR        = Path(__file__).parent
+# Keys live in a file named env or .env, never in this code: the repo is public.
+# Looked for next to this file first, then in Desktop/Research.
+_dirs = [BASE_DIR, Path.home() / "Desktop" / "Research"]
+_dirs += [d / "Desktop" / "Research" for d in sorted(Path.home().glob("OneDrive*"))]
+for _d in _dirs:
+    for _name in (".env", "env", "env.txt", ".env.txt"):
+        if (_d / _name).is_file():
+            load_dotenv(_d / _name)
+
+GROK_API_KEY    = os.getenv("GROK_API_KEY", "").strip()
+GROK_BASE_URL   = os.getenv("GROK_BASE_URL", "").strip()
+GROK_DEPLOYMENT = os.getenv("GROK_DEPLOYMENT", "").strip()
+
+# Only used by ingest.py / embedder.py (the older Gemini search index)
 CHROMA_DIR      = BASE_DIR / "chroma_db"
-PORT            = 8530
-
-GEMINI_MODEL       = "gemini-3.5-flash-lite"
-GEMINI_EMBED_MODEL = "models/gemini-embedding-001"
-COLLECTION_NAME    = "intcom_systems"
-
-GEMINI_API_KEY    = os.getenv("GEMINI_API_KEY") or "AQ.Ab8RN6K2LVyeRJhun6RyIfQpedHqlZ1sQ2G77TzJdGIkoa4QnQ"
-os.environ["GEMINI_API_KEY"] = GEMINI_API_KEY  # embedder.py reads it from the environment
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
+COLLECTION_NAME = "intcom_systems"
+GEMINI_API_KEY  = os.getenv("GEMINI_API_KEY", "")
 
 SAMPLE_QUESTIONS = [
     "What does Intcom Systems do?",
