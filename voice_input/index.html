@@ -103,7 +103,17 @@ $("sound").onclick = () => { sound = { voice: "all", all: "off", off: "voice" }[
 $("play").onclick = speak; $("stop").onclick = hush; $("sound").hidden = !synth; drawSound();
 
 // ── Listening ──
+const HINDI = {
+  "not-allowed": "माइक बंद है। वेब पते के बाईं ओर के आइकन से अनुमति दें।", "service-not-allowed": "कृपया Chrome या Edge का उपयोग करें।",
+  "audio-capture": "माइक नहीं मिला। कृपया माइक जोड़ें।", "no-speech": "कुछ सुनाई नहीं दिया। माइक दबाकर फिर बोलें।", "network": "इंटरनेट कनेक्शन जांचें।", "listening": "सुन रहे हैं …",
+};
+const MARATHI = {
+  "not-allowed": "माइक बंद आहे. वेब पत्त्याच्या डावीकडील आयकॉनमधून परवानगी द्या.", "service-not-allowed": "कृपया Chrome किंवा Edge वापरा.",
+  "audio-capture": "माइक सापडला नाही. कृपया माइक जोडा.", "no-speech": "काही ऐकू आले नाही. माइक दाबून पुन्हा बोला.", "network": "इंटरनेट कनेक्शन तपासा.", "listening": "ऐकत आहोत …",
+};
+const msg = k => ({ "hi-IN": HINDI, "mr-IN": MARATHI }[$("lang").value] || ERRORS)[k];
 const ERRORS = {
+  "listening": "Listening …",
   "not-allowed": "Microphone is blocked. Allow it from the icon left of the web address.",
   "service-not-allowed": "This browser blocks speech recognition. Please use Chrome or Edge.",
   "audio-capture": "No microphone found. Please connect one.",
@@ -136,9 +146,9 @@ mic.onclick = () => {
   rec.continuous = !/Android/i.test(navigator.userAgent);
   const wait = ms => { clearTimeout(quiet); quiet = setTimeout(() => rec && rec.stop(), ms); };
   rec.onresult = e => { text = Array.from(e.results).map(r => r[0].transcript.trim()).join(" ").trim(); say(text); wait(2000); };
-  rec.onerror = e => { failed = true; say(ERRORS[e.error] || "Voice error: " + e.error, true); };
-  rec.onend = () => { idle(); if (text) review(text); else if (!failed) say(ERRORS["no-speech"], true); };
-  mic.className = "on"; mic.textContent = "⏹"; say("Listening …"); wait(8000);
+  rec.onerror = e => { failed = true; say(msg(e.error) || "Voice error: " + e.error, true); };
+  rec.onend = () => { idle(); if (text) review(text); else if (!failed) say(msg("no-speech"), true); };
+  mic.className = "on"; mic.textContent = "⏹"; say(msg("listening")); wait(8000);
   try { rec.start(); } catch (e) { idle(); say("Could not start the microphone: " + e.message, true); }
 };
 
