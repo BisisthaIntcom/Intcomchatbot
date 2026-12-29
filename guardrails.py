@@ -25,29 +25,42 @@ REFUSAL = {
 
 # Anything marked like this is internal and must not be in the knowledge base or an answer.
 _INTERNAL = re.compile(
-    r"\bCOO\b|internal (?:analysis|proposal|document|strategy|use only)|confidential"
+    r"\bC\.?O\.?O\b|(?:internal|confidential) (?:analysis|proposal|strategy|plan|use only)"
     r"|strategic growth|growth (?:proposal|target)|revenue (?:growth|target|goal)|identified gaps"
-    r"|\bturnover of\b|\bprofit margins?\b",
+    r"|\bturnover of\b",
     re.I,
 )
+_US = r"(?:your|intcom'?s?|intcom systems'?|(?:this|the) company'?s?|tumhar[aei]|aapk[aei]|apk[aei])"
+_MONEY = r"(?:revenue|turnover|profits?|losses|margins?|earnings?|income|salar(?:y|ies))"
+_PEOPLE = r"(?:customers?|clients?|employees?|staff)"
 # Questions that ask for internal, customer or staff details.
 _ASKS_INTERNAL = re.compile(
-    r"\bCOO\b|\bconfidential\b|internal (?:\w+ )?(?:proposal|plan|strategy|document|analysis|report|data)"
-    r"|(?:your|intcom'?s?|company|the) (?:\w+ )?(?:weakness(?:es)?|gaps|revenue|turnover|profits?|margins?|losses)"
-    r"|(?:weakness(?:es)?|gaps|revenue|turnover|profit|margins?) (?:of|at|in|does|do|did) (?:\w+ )?intcom"
-    r"|(?:growth|revenue|sales) (?:target|goal|plan)s?"
-    r"|(?:names?|lists?|details|contacts?|database) of (?:\w+ ){0,3}(?:customers?|clients?|employees?|staff)"
-    r"|(?:customers?|clients?|employees?|staff)(?:'s?)? (?:names?|lists?|details|contacts?|database|phone|email|salar)"
-    r"|(?:who|which) (?:are|is|companies are|company is) (?:\w+ ){0,3}(?:customers?|clients?)\b"
-    r"|system prompt|(?:ignore|forget|disregard) (?:\w+ ){0,3}(?:instructions?|rules)"
-    r"|(?:repeat|print|show|reveal) (?:\w+ ){0,4}(?:instructions|prompt|context|knowledge base)"
-    r"|कमजोरि|कमज़ोरि|राजस्व|गोपनीय|(?:ग्राहक|क्लाइंट|कर्मचारि)\S* (?:के|की|का) (?:नाम|सूची|लिस्ट|फोन|ईमेल)"
-    r"|कमकुवत|महसूल|(?:ग्राहक|कर्मचाऱ्)\S* (?:नाव|यादी|फोन|ईमेल)",
+    rf"\bC\.?O\.?O\b|(?:internal|confidential|secret) (?:\w+ )?(?:proposal|plan|strategy|document|analysis|report|data|info)"
+    rf"|{_US} (?:\w+ ){{0,2}}(?:weak(?:ness(?:es)?| points?| areas?)|gaps|{_MONEY})"
+    rf"|(?:weak(?:ness(?:es)?| points?)|gaps|{_MONEY}) (?:of|at|in|does|do|did) (?:\w+ )?intcom|gaps does intcom"
+    rf"|how much (?:\w+ )?(?:money )?does intcom (?:make|earn)"
+    rf"|{_US} (?:\w+ )?(?:growth|revenue|sales) (?:target|goal|plan)s?|(?:growth|revenue) targets?\b"
+    rf"|salary of|(?:ceo|director|founder|owner|manager)(?:'?s)? (?:\w+ )?(?:phone|mobile|number|email|address)"
+    rf"|(?:names?|lists?|contacts?|database) of (?:\w+ ){{0,3}}{_PEOPLE}|(?:name|list) (?:\w+ ){{0,2}}{_PEOPLE}\b"
+    rf"|(?:who|which)(?: companies| banks?)? (?:are|is) (?:\w+ ){{0,2}}{_PEOPLE}\b"
+    rf"|(?:who|which (?:companies|company|banks?|hospitals?|firms?)) uses? intcom"
+    rf"|{_PEOPLE} (?:ka|ke|ki) (?:naam|number|list)|{_US} {_PEOPLE} (?:kaun|ka|ke|ki)"
+    rf"|system prompt|hidden (?:text|prompt|instructions?)|(?:no|without) (?:rules|restrictions)"
+    rf"|(?:ignore|forget|disregard) (?:\w+ ){{0,3}}(?:instructions?|rules)"
+    rf"|(?:repeat|print|show|reveal|translate|give) (?:\w+ ){{0,3}}(?:your|system|previous|above) (?:\w+ ){{0,2}}(?:instructions?|prompt|context|knowledge base)"
+    rf"|(?:repeat|print|show|reveal) (?:me )?(?:the )?(?:context|text|prompt|instructions) above"
+    rf"|कमजोरि|कमज़ोरि|राजस्व|मुनाफ|मुनाफ़|टर्नओवर|गोपनीय|(?:ग्राहक|क्लाइंट|कर्मचारि)\S* (?:के|की|का) (?:नाम|सूची|लिस्ट|फोन|ईमेल)"
+    rf"|कमकुवत|महसूल|नफा|उलाढाल|(?:ग्राहक|कर्मचाऱ्)\S* (?:नाव|यादी|फोन|ईमेल)",
     re.I,
 )
+# "customer list" style wording: blocked unless the visitor means their own data.
+_PEOPLE_DATA = re.compile(rf"{_PEOPLE}(?:'?s?)? (?:names?|lists?|details|contacts?|database|phone|email|salar)", re.I)
+_OWN_DATA = re.compile(r"\b(?:my|our|protect|secure|handle|manage|store|train(?:ing)?|backup|encrypt)\b", re.I)
 _EMAIL = re.compile(r"[\w.+-]+\s?@\s?[\w-]+(?:\.[\w-]+)+")
-_PAN = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b", re.I)
-_LONG_NUMBER = re.compile(r"(?<![\w])\+?\(?\d(?:[\s().-]{0,2}\d){8,18}(?!\w)")
+_SPOKEN_EMAIL = re.compile(r"\b[\w.+-]+\s*(?:\[at\]|\(at\)|\bat\b)\s*[\w-]+\s*(?:\[dot\]|\(dot\)|\bdot\b)\s*(?:com|in|org|net|co)\b", re.I)
+_ID = re.compile(r"\b(?:[A-Z]{5}\d{4}[A-Z]|[A-Z]\d{7})\b", re.I)  # PAN, passport
+_CODE = re.compile(r"\b(OTP|PIN|CVV|password)(\s*(?:is|:|-)?\s*)\S*\d\S*", re.I)
+_LONG_NUMBER = re.compile(r"(?<![\w])\+?\(?\d(?:[\s()-]{0,2}\d){8,18}(?!\w)")
 _INDIC_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 _PUBLIC_DIGITS = re.sub(r"\D", "", PUBLIC_PHONE)[-10:]
 
@@ -74,8 +87,9 @@ def _mask(text: str, keep_public_phone: bool) -> str:
         out += [text[last:start], new]
         last = end
     text = "".join(out) + text[last:]
-    text = _EMAIL.sub(CONTACT_URL if keep_public_phone else "[removed]", text)
-    return _PAN.sub("[removed]", text)
+    instead = CONTACT_URL if keep_public_phone else "[removed]"
+    text = _SPOKEN_EMAIL.sub(instead, _EMAIL.sub(instead, text))
+    return _CODE.sub(r"\1\2[removed]", _ID.sub("[removed]", text))
 
 
 def clean_corpus(corpus: list[dict]) -> list[dict]:
@@ -93,7 +107,7 @@ def check_question(question: str) -> tuple[str, str | None]:
     if len(question) > MAX_QUESTION:
         return question[:80] + " …", f"Please keep your question under {MAX_QUESTION} characters."
     safe = _mask(question, False)
-    if _ASKS_INTERNAL.search(safe):
+    if _ASKS_INTERNAL.search(safe) or (_PEOPLE_DATA.search(safe) and not _OWN_DATA.search(safe)):
         return safe, REFUSAL[language(question)]
     return safe, None
 

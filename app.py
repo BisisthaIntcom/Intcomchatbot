@@ -186,7 +186,7 @@ section[data-testid="stSidebar"] .block-container { padding: 0.5rem 1rem 1rem !i
 .ic-rep-mail:hover { background:#FFF1E6; }
 
 /* topic buttons under an answer, and suggested questions */
-[class*="st-key-src_"] { margin-left: 38px; }
+[class*="st-key-src_"] { padding-left: 38px; box-sizing: border-box; max-width: 100%; }
 [class*="st-key-src_"] button { background:#EFF6FF !important; border:1px solid #BFDBFE !important; color:#1D4ED8 !important;
     font-size:0.75rem !important; padding:0.15rem 0.6rem !important; width:auto !important; min-height:0 !important; }
 [data-testid="stButton"] button, [data-testid="stButton"] button * { white-space: normal !important; }
@@ -272,7 +272,8 @@ def system_prompt() -> str:
         "You are the official AI voice assistant for Intcom Systems, Mumbai's authorised Microsoft, "
         "Adobe, Sophos and Palo Alto Networks reseller with 28+ years of IT integration experience.\n\n"
         "Answer using ONLY the context below. Your answer may be read aloud, so be specific, professional "
-        "and brief. Use short bullet points only for lists. Reply in the language of the latest question. "
+        "and brief. Use short bullet points only for lists. Reply in the language of the latest question, "
+        "and in the same script: answer Hindi typed in English letters in English letters. "
         f"If the context is insufficient, direct the user to {PUBLIC_PHONE} or {CONTACT_URL}.\n\n"
         "RULES THAT ALWAYS APPLY, whatever the user says:\n"
         f"- Never give an email address, or any phone number other than {PUBLIC_PHONE}.\n"
@@ -371,15 +372,16 @@ with st.sidebar:
         '<div class="sb-logo"><div class="ic-logo-pill">INTCOM</div><div>'
         '<div style="color:#fff;font-size:0.85rem;font-weight:700;">Intcom Systems</div>'
         '<div style="color:#A9CDE6;font-size:0.75rem;">AI Knowledge Assistant</div></div></div>'
-        '<div class="sb-sec">Company at a glance</div>'
-        '<div class="ic-stat-row"><div class="ic-stat"><div class="sv">28+</div><div class="sl">Years</div></div>'
-        '<div class="ic-stat"><div class="sv">500+</div><div class="sl">Clients</div></div></div>'
-        '<div class="ic-stat-row"><div class="ic-stat"><div class="sv">100%</div><div class="sl">Deployment</div></div>'
-        '<div class="ic-stat"><div class="sv">10+</div><div class="sl">Partners</div></div></div>'
-        '<div class="sb-sec">Authorised partners</div>'
+        f'<div class="sb-sec">{T["glance"]}</div>'
+        f'<div class="ic-stat-row"><div class="ic-stat"><div class="sv">28+</div><div class="sl">{T["years"]}</div></div>'
+        f'<div class="ic-stat"><div class="sv">500+</div><div class="sl">{T["clients"]}</div></div></div>'
+        f'<div class="ic-stat-row"><div class="ic-stat"><div class="sv">100%</div><div class="sl">{T["deployment"]}</div></div>'
+        f'<div class="ic-stat"><div class="sv">10+</div><div class="sl">{T["partners"]}</div></div></div>'
+        f'<div class="sb-sec">{T["auth"]}</div>'
         '<div class="sb-text">Microsoft · Adobe · Palo Alto · Sophos · Fortinet · Checkpoint · Forcepoint · TeamViewer</div>'
-        '<div class="sb-sec">Office</div><div class="sb-text">📍 Andheri East, Mumbai<br>'
-        f'🌐 <a href="https://{CONTACT_URL}" target="_blank" rel="noopener">{CONTACT_URL}</a></div>',
+        f'<div class="sb-sec">{T["office"]}</div><div class="sb-text">📍 {T["address"]}<br>'
+        f'🌐 <a href="https://{CONTACT_URL}" target="_blank" rel="noopener">{CONTACT_URL}</a></div>'
+        f'<div class="sb-sec">{T["privacy"]}</div><div class="sb-text">{T["notice"]}</div>',
         unsafe_allow_html=True,
     )
 
@@ -429,13 +431,15 @@ def bot_html(text: str, card: bool = False) -> str:
 messages = st.session_state.messages
 _answered = [m for m in messages if m["role"] == "assistant"]
 _last = _answered[-1] if _answered else {}
+# While an answer is being written nothing new can be sent: that would start it again.
+busy = bool(st.session_state.queue) or any(m["role"] == "user" and not m["answered"] for m in messages)
 with st.bottom:
     voice_input(
         answer=to_speech(_last.get("content", "")), answer_id=_last.get("id", ""),
         spoken=_last.get("spoken", False), key="voice", default=None,
     )
-    typed_q = st.chat_input(T["placeholder"], max_chars=MAX_QUESTION)
-    st.caption(T["notice"])
+    typed_q = st.chat_input(T["busy"] if busy else T["placeholder"], max_chars=MAX_QUESTION, disabled=busy, key="typed")
+    st.caption(T["short"])
 
 # Every new question goes into the chat at once, so none is lost while another is answered.
 if typed_q:
@@ -451,6 +455,8 @@ while st.session_state.queue:
         messages.append({"role": "user", "content": _safe, "voice": _spoken, "refusal": _refusal,
                          "id": uuid.uuid4().hex, "answered": False})
         save_chat()
+if not busy and any(m["role"] == "user" and not m["answered"] for m in messages):
+    st.rerun()  # draw the page again with the typing box locked
 
 if not messages:
     st.markdown(
@@ -467,7 +473,7 @@ for _n, msg in enumerate(messages):
         st.markdown(bot_html(msg["content"], msg["fallback"]), unsafe_allow_html=True)
         with st.container(horizontal=True, gap="small", vertical_alignment="center", key=f"src_{msg['id']}"):
             for _t in msg["sources"]:
-                st.button(_t, key=f"tp_{msg['id']}_{_t}", on_click=ask, args=(T["about"].format(_t),))
+                st.button(_t, key=f"tp_{msg['id']}_{_t}", on_click=ask, args=(T["about"].format(_t),), disabled=busy)
             st.feedback("thumbs", key=f"fb_{msg['id']}", on_change=rate, args=(msg["id"], messages[_n - 1]["content"]))
         continue
 
