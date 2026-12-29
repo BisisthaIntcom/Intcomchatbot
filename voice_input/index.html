@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; color:#334155; }
+.row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+button { background:#0087D4; color:#fff; border:0; border-radius:22px; padding:11px 20px;
+         font-size:15px; font-weight:600; cursor:pointer; }
+button.on { background:#C53030; }
+select { padding:8px; border:1px solid #CBD5E1; border-radius:7px; background:#fff; font-size:13px; }
+#out { font-size:14px; min-height:22px; margin-top:8px; }
+#out.err { color:#C2410C; }
+</style></head><body>
+<div class="row">
+  <button id="mic">🎙 Tap and speak</button>
+  <select id="lang" aria-label="Language you speak"><option value="en-IN">English</option><option value="hi-IN">हिन्दी</option></select>
+</div>
+<div id="out" aria-live="polite"></div>
+<script>
+const send = (type, extra) => window.parent.postMessage(
+  Object.assign({ isStreamlitMessage: true, type }, extra), "*");
+const mic = document.getElementById("mic"), out = document.getElementById("out");
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const ERRORS = {
+  "not-allowed": "Microphone is blocked. Click the icon left of the web address and allow the microphone.",
+  "service-not-allowed": "This browser blocks speech recognition. Please use Chrome or Edge.",
+  "audio-capture": "No microphone found. Please connect one.",
+  "no-speech": "I didn't hear anything. Tap and try again.",
+  "network": "Speech recognition needs internet access. Please check your connection.",
+};
+let rec = null, text = "", failed = false;
+function say(t, err) { out.textContent = t; out.className = err ? "err" : ""; }
+function idle() { rec = null; mic.className = ""; mic.textContent = "🎙 Tap and speak"; }
+mic.onclick = () => {
+  if (rec) { rec.stop(); return; }
+  if (!window.isSecureContext) { say("Open this app on http://localhost or https:// to use the microphone.", true); return; }
+  if (!SR) { say("Voice needs Chrome or Edge. You can still type below.", true); return; }
+  try { window.parent.speechSynthesis.cancel(); } catch (e) {}
+  text = ""; failed = false;
+  rec = new SR();
+  rec.lang = document.getElementById("lang").value;
+  rec.interimResults = true;
+  rec.onresult = e => { text = Array.from(e.results).map(r => r[0].transcript).join(" ").trim(); say(text); };
+  rec.onerror = e => { failed = true; say(ERRORS[e.error] || "Voice error: " + e.error, true); };
+  rec.onend = () => {
+    idle();
+    if (text) send("streamlit:setComponentValue", { value: { id: Date.now() + "-" + Math.random(), text }, dataType: "json" });
+    else if (!failed) say(ERRORS["no-speech"], true);
+  };
+  mic.className = "on"; mic.textContent = "⏹ Listening … tap to stop"; say("");
+  try { rec.start(); } catch (e) { idle(); say("Could not start the microphone: " + e.message, true); }
+};
+send("streamlit:componentReady", { apiVersion: 1 });
+send("streamlit:setFrameHeight", { height: 100 });
+</script></body></html>
