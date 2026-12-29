@@ -14,7 +14,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 sys.path.insert(0, str(Path(__file__).parent))
-from config import GROK_API_KEY, GROK_BASE_URL, GROK_DEPLOYMENT, SAMPLE_QUESTIONS
+from config import SAMPLE_QUESTIONS, grok_settings
 from intcom_corpus import CORPUS
 
 voice_input = components.declare_component("voice_input", path=str(Path(__file__).parent / "voice_input"))
@@ -26,6 +26,8 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+GROK_API_KEY, GROK_BASE_URL, GROK_DEPLOYMENT = grok_settings()
 
 # ── CSS ───────────────────────────────────────────────────────────────────────
 st.markdown("""
@@ -283,9 +285,9 @@ section[data-testid="stSidebar"] .block-container { padding: 0.5rem 1rem 1rem !i
 
 # ── Resource loading ──────────────────────────────────────────────────────────
 @st.cache_resource(show_spinner=False)
-def load_grok():
+def load_grok(api_key: str, base_url: str):
     from openai import OpenAI
-    return OpenAI(api_key=GROK_API_KEY, base_url=GROK_BASE_URL, timeout=60)
+    return OpenAI(api_key=api_key, base_url=base_url, timeout=60)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -339,13 +341,42 @@ def voice_player(text: str, answer_id: str, autoplay: bool) -> None:
 <script>
 const d = __DATA__, top_ = window.parent, synth = top_.speechSynthesis;
 const note = document.getElementById("note");
+// Hindi and Marathi share a script, so tell them apart by common words.
+function indianLang(t) {
+  const words = t.split(/[^\\u0900-\\u097F]+/);
+  const count = list => words.filter(w => list.includes(w)).length;
+  const mr = count(["आहे","आहेत","आणि","किंवा","साठी","नाही","तुम्ही","आम्ही","मध्ये","करा","देते","येथे","खालील","कसा","हे"])
+           + (t.match(/ळ/g) || []).length;
+  const hi = count(["है","हैं","और","या","के","की","का","में","से","को","नहीं","लिए","आप","करें","पर"]);
+  return mr > hi ? "mr-IN" : "hi-IN";
+}
+const local = indianLang(d.text);
+function voiceFor(lang) {
+  const all = synth.getVoices();
+  const find = l => {
+    const m = all.filter(v => v.lang.replace("_", "-").toLowerCase().startsWith(l));
+    return m.find(v => /natural|google/i.test(v.name)) || m[0];
+  };
+  // No Marathi voice on this computer: a Hindi voice can still read the script.
+  return find(lang.toLowerCase()) || (lang === "mr-IN" ? find("hi") : null);
+}
 function speak() {
   synth.cancel();
+  if (synth.getVoices().length) { say(); return; }
+  // Browsers load their voice list late; wait for it, but not for long.
+  let done = false;
+  const go = () => { if (!done) { done = true; say(); } };
+  synth.addEventListener("voiceschanged", go, { once: true });
+  setTimeout(go, 1000);
+}
+function say() {
   // Short pieces: Chrome cuts off long utterances after about 15 seconds.
   const parts = d.text.split(/(?<=[.!?।])\\s+|\\n+/).filter(p => p.trim());
   for (const p of parts) {
     const u = new top_.SpeechSynthesisUtterance(p);
-    u.lang = /[\\u0900-\\u097F]/.test(p) ? "hi-IN" : "en-IN";
+    u.lang = /[\\u0900-\\u097F]/.test(p) ? local : "en-IN";
+    const v = voiceFor(u.lang);
+    if (v) { u.voice = v; u.lang = v.lang; }
     synth.speak(u);
   }
 }
@@ -539,10 +570,11 @@ st.markdown("""
 _missing = [k for k, v in (("GROK_API_KEY", GROK_API_KEY), ("GROK_BASE_URL", GROK_BASE_URL),
                            ("GROK_DEPLOYMENT", GROK_DEPLOYMENT)) if not v]
 if _missing:
-    st.error(f"Missing in your env file: {', '.join(_missing)}. Put the env file next to app.py "
-             "or in Desktop/Research, then restart the app.")
+    st.error(f"Missing settings: {', '.join(_missing)}. On Streamlit Cloud, add them under "
+             "Manage app → Settings → Secrets, then refresh this page. On your own computer, add them "
+             "to the env file next to app.py or in Desktop/Research, then refresh.")
     st.stop()
-grok = load_grok()
+grok = load_grok(GROK_API_KEY, GROK_BASE_URL)
 
 st.markdown(
     f'<div class="ic-kb-badge">🔍 {len(CORPUS)} topics · intcomsystems.com · Grok</div>',
@@ -675,7 +707,7 @@ if question:
             result = rag_answer(question, grok)
     except Exception as e:
         hint = {
-            "AuthenticationError": "Azure rejected the key. Check GROK_API_KEY in your env file.",
+            "AuthenticationError": "Azure rejected the key. Check GROK_API_KEY in your Streamlit secrets or env file.",
             "NotFoundError": "Azure can't find this deployment. Check GROK_DEPLOYMENT and GROK_BASE_URL.",
             "APIConnectionError": "Can't reach Azure. Check GROK_BASE_URL and your internet connection.",
             "RateLimitError": "Azure's usage limit was reached. Wait a minute and try again.",
