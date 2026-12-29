@@ -1,53 +1,162 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><style>
+<html lang="en"><head><meta charset="utf-8"><style>
 body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; color:#334155; }
-.row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-button { background:#0087D4; color:#fff; border:0; border-radius:22px; padding:11px 20px;
-         font-size:15px; font-weight:600; cursor:pointer; }
-button.on { background:#C53030; }
-select { padding:8px; border:1px solid #CBD5E1; border-radius:7px; background:#fff; font-size:13px; }
-#out { font-size:14px; min-height:22px; margin-top:8px; }
+.row { display:flex; align-items:center; gap:8px; height:44px; }
+button { border:1px solid #BFDBFE; background:#EFF6FF; color:#1D4ED8; border-radius:8px; height:36px;
+         min-width:36px; padding:0 9px; font-size:15px; cursor:pointer; flex:none; }
+#mic { border-radius:50%; background:#0087D4; color:#fff; border:0; width:40px; height:40px; padding:0; font-size:17px; }
+#mic.on { background:#C53030; }
+select { height:36px; border:1px solid #CBD5E1; border-radius:8px; background:#fff; font-size:13px; flex:none; }
+#out { font-size:13px; flex:1; min-width:0; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
 #out.err { color:#C2410C; }
+#edit { flex:1; min-width:0; height:34px; border:1px solid #0087D4; border-radius:8px; padding:0 10px; font-size:14px; }
+.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+[hidden] { display:none !important; }
 </style></head><body>
 <div class="row">
-  <button id="mic">🎙 Tap and speak</button>
+  <button id="mic" title="Speak your question" aria-label="Speak your question">🎙</button>
   <select id="lang" aria-label="Language you speak"><option value="en-IN">English</option><option value="hi-IN">हिन्दी</option><option value="mr-IN">मराठी</option></select>
+  <span id="out" role="status" aria-live="polite"></span>
+  <input id="edit" aria-label="Check your question, then send" maxlength="500" hidden>
+  <button id="ok" title="Send" aria-label="Send your question" hidden>➤</button>
+  <button id="play" title="Play the last answer again" aria-label="Play the last answer again" hidden>▶</button>
+  <button id="stop" title="Stop speaking" aria-label="Stop speaking" hidden>⏹</button>
+  <button id="sound"></button>
 </div>
-<div id="out" aria-live="polite"></div>
+<div id="live" class="sr" aria-live="polite"></div>
 <script>
-const send = (type, extra) => window.parent.postMessage(
-  Object.assign({ isStreamlitMessage: true, type }, extra), "*");
-const mic = document.getElementById("mic"), out = document.getElementById("out");
+const send = (type, extra) => top_.postMessage(Object.assign({ isStreamlitMessage: true, type }, extra), "*");
+const top_ = window.parent, synth = top_.speechSynthesis, $ = id => document.getElementById(id);
+const mic = $("mic"), out = $("out");
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const load = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+// This tab's own random id lets the app bring the chat back after a refresh.
+let sid = "";
+try { sid = sessionStorage.getItem("ic-sid") || crypto.randomUUID(); sessionStorage.setItem("ic-sid", sid); } catch (e) {}
+let sent = { id: "", text: "" }, answer = { id: "", text: "" };
+const report = () => send("streamlit:setComponentValue", { value: { sid, lang: $("lang").value, ...sent }, dataType: "json" });
+let sound = load("ic-sound", "voice");
+$("lang").value = load("ic-lang", "en-IN");
+$("lang").onchange = () => { save("ic-lang", $("lang").value); report(); };
+function say(t, err) { out.textContent = t; out.className = err ? "err" : ""; }
+
+// ── Speaking answers ──
+// Hindi and Marathi share a script, so tell them apart by common words.
+function indianLang(t) {
+  const words = t.split(/[^\u0900-\u097F]+/), count = list => words.filter(w => list.includes(w)).length;
+  const mr = count(["आहे","आहेत","आणि","किंवा","साठी","नाही","तुम्ही","आम्ही","मध्ये","करा","देते","येथे","खालील","कसा","हे","मी","पाहा"])
+           + (t.match(/ळ/g) || []).length;
+  const hi = count(["है","हैं","और","या","के","की","का","में","से","को","नहीं","लिए","आप","करें","पर"]);
+  return mr > hi ? "mr-IN" : "hi-IN";
+}
+function voiceFor(lang) {
+  const all = synth.getVoices();
+  const find = l => {
+    const m = all.filter(v => v.lang.replace("_", "-").toLowerCase().startsWith(l));
+    return m.find(v => /natural|google/i.test(v.name)) || m[0];
+  };
+  // No Marathi voice on this computer: a Hindi voice can still read the script.
+  return find(lang.toLowerCase()) || (lang === "mr-IN" ? find("hi") : null);
+}
+// __icRun changes when speech is stopped or replaced, which ends the older run.
+function hush() { top_.__icRun = 0; if (synth) synth.cancel(); $("stop").hidden = true; }
+function speak() {
+  hush();
+  if (!synth || !answer.text) return;
+  if (synth.getVoices().length) { sayParts(); return; }
+  // Browsers load their voice list late; wait for it, but not for long.
+  let done = false;
+  const go = () => { if (!done) { done = true; sayParts(); } };
+  synth.addEventListener("voiceschanged", go, { once: true });
+  setTimeout(go, 1000);
+}
+function sayParts() {
+  // Short pieces: Chrome cuts off long utterances after about 15 seconds.
+  const parts = answer.text.split(/(?<=[.!?।])\s+|\n+/).filter(p => /[^\W_]|[\u0900-\u097F]/.test(p));
+  const indian = /[\u0900-\u097F]/.test(answer.text), lang = indian ? indianLang(answer.text) : "en-IN";
+  const run = top_.__icRun = Math.random();
+  $("stop").hidden = false;
+  const next = (i, retried) => {
+    if (top_.__icRun !== run) return;
+    if (i >= parts.length) { $("stop").hidden = true; return; }
+    const u = top_.__icUtterance = new top_.SpeechSynthesisUtterance(parts[i]);
+    u.lang = lang;
+    const v = voiceFor(lang);
+    if (v) { u.voice = v; u.lang = v.lang; }
+    u.onend = () => next(i + 1, false);
+    u.onerror = e => {
+      if (["canceled", "interrupted", "not-allowed"].includes(e.error)) { $("stop").hidden = true; return; }
+      if (retried) next(i + 1, false); else setTimeout(() => next(i, true), 300);
+    };
+    synth.speak(u);
+  };
+  next(0, false);
+}
+const SOUND = {
+  voice: ["🔈", "Only answers to spoken questions are read aloud. Click to read all answers."],
+  all: ["🔊", "All answers are read aloud. Click to turn the voice off."],
+  off: ["🔇", "The voice is off. Click to read answers to spoken questions."],
+};
+function drawSound() { const [icon, t] = SOUND[sound] || SOUND[sound = "voice"]; $("sound").textContent = icon; $("sound").title = t; $("sound").setAttribute("aria-label", t); }
+$("sound").onclick = () => { sound = { voice: "all", all: "off", off: "voice" }[sound]; save("ic-sound", sound); if (sound === "off") hush(); drawSound(); };
+$("play").onclick = speak; $("stop").onclick = hush; $("sound").hidden = !synth; drawSound();
+
+// ── Listening ──
 const ERRORS = {
-  "not-allowed": "Microphone is blocked. Click the icon left of the web address and allow the microphone.",
+  "not-allowed": "Microphone is blocked. Allow it from the icon left of the web address.",
   "service-not-allowed": "This browser blocks speech recognition. Please use Chrome or Edge.",
   "audio-capture": "No microphone found. Please connect one.",
-  "no-speech": "I didn't hear anything. Tap and try again.",
+  "no-speech": "I didn't hear anything. Click the mic and try again.",
   "network": "Speech recognition needs internet access. Please check your connection.",
 };
-let rec = null, text = "", failed = false;
-function say(t, err) { out.textContent = t; out.className = err ? "err" : ""; }
-function idle() { rec = null; mic.className = ""; mic.textContent = "🎙 Tap and speak"; }
+let rec = null, text = "", failed = false, quiet = 0, auto = 0;
+function idle() { rec = null; clearTimeout(quiet); mic.className = ""; mic.textContent = "🎙"; }
+// Show the words for a moment so a misheard one can be corrected, then send.
+function closeEdit() { clearTimeout(auto); $("edit").hidden = $("ok").hidden = true; out.hidden = false; say(""); }
+function sendText() {
+  const t = $("edit").value.trim(); closeEdit();
+  if (t) { sent = { id: Date.now() + "-" + Math.random(), text: t }; report(); }
+}
+function review(t) {
+  $("edit").value = t; out.hidden = true; $("edit").hidden = $("ok").hidden = false;
+  auto = setTimeout(sendText, 2500);
+}
+$("edit").onfocus = $("edit").oninput = () => clearTimeout(auto);
+$("edit").onkeydown = e => { if (e.key === "Enter") sendText(); if (e.key === "Escape") closeEdit(); };
+$("ok").onclick = sendText;
+if (!SR) { mic.hidden = true; say("To speak your question, use Chrome or Edge."); }
 mic.onclick = () => {
   if (rec) { rec.stop(); return; }
-  if (!window.isSecureContext) { say("Open this app on http://localhost or https:// to use the microphone.", true); return; }
-  if (!SR) { say("Voice needs Chrome or Edge. You can still type below.", true); return; }
-  try { window.parent.__icRun = 0; window.parent.speechSynthesis.cancel(); } catch (e) {}
-  text = ""; failed = false;
-  rec = new SR();
-  rec.lang = document.getElementById("lang").value;
-  rec.interimResults = true;
-  rec.onresult = e => { text = Array.from(e.results).map(r => r[0].transcript).join(" ").trim(); say(text); };
+  if (!window.isSecureContext) { say("Open this app on https:// or http://localhost to use the mic.", true); return; }
+  hush(); closeEdit(); text = ""; failed = false;
+  rec = new SR(); rec.lang = $("lang").value; rec.interimResults = true;
+  // Keep listening through short pauses; stop after 2 seconds of silence.
+  // Android repeats words in this mode, so it uses its own pause there.
+  rec.continuous = !/Android/i.test(navigator.userAgent);
+  const wait = ms => { clearTimeout(quiet); quiet = setTimeout(() => rec && rec.stop(), ms); };
+  rec.onresult = e => { text = Array.from(e.results).map(r => r[0].transcript.trim()).join(" ").trim(); say(text); wait(2000); };
   rec.onerror = e => { failed = true; say(ERRORS[e.error] || "Voice error: " + e.error, true); };
-  rec.onend = () => {
-    idle();
-    if (text) send("streamlit:setComponentValue", { value: { id: Date.now() + "-" + Math.random(), text }, dataType: "json" });
-    else if (!failed) say(ERRORS["no-speech"], true);
-  };
-  mic.className = "on"; mic.textContent = "⏹ Listening … tap to stop"; say("");
+  rec.onend = () => { idle(); if (text) review(text); else if (!failed) say(ERRORS["no-speech"], true); };
+  mic.className = "on"; mic.textContent = "⏹"; say("Listening …"); wait(8000);
   try { rec.start(); } catch (e) { idle(); say("Could not start the microphone: " + e.message, true); }
 };
+
+// ── New answer from the app ──
+window.addEventListener("message", e => {
+  if (e.data.type !== "streamlit:render") return;
+  const a = { id: e.data.args.answer_id || "", text: e.data.args.answer || "" };
+  if (a.id === answer.id) return;
+  answer = a; $("play").hidden = !a.id || !synth; $("live").textContent = a.text;
+  if (!a.id) { hush(); return; }
+  if (top_.__icSpoken === a.id) return;
+  top_.__icSpoken = a.id;
+  // Bring the newest question to the top of the screen, with its answer below it.
+  const show = () => { const q = [...top_.document.querySelectorAll(".ic-row-u")].pop(); if (q) q.scrollIntoView({ block: "start" }); };
+  [100, 500, 1200].forEach(t => setTimeout(show, t));
+  if (sound === "all" || (sound === "voice" && e.data.args.spoken)) speak(); else hush();
+});
 send("streamlit:componentReady", { apiVersion: 1 });
-send("streamlit:setFrameHeight", { height: 100 });
+send("streamlit:setFrameHeight", { height: 46 });
+report();
 </script></body></html>
