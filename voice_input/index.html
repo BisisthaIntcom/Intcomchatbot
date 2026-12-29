@@ -33,7 +33,7 @@ mic.onclick = () => {
   if (rec) { rec.stop(); return; }
   if (!window.isSecureContext) { say("Open this app on http://localhost or https:// to use the microphone.", true); return; }
   if (!SR) { say("Voice needs Chrome or Edge. You can still type below.", true); return; }
-  try { window.parent.speechSynthesis.cancel(); } catch (e) {}
+  try { window.parent.__icRun = 0; window.parent.speechSynthesis.cancel(); } catch (e) {}
   text = ""; failed = false;
   rec = new SR();
   rec.lang = document.getElementById("lang").value;
