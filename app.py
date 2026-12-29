@@ -361,7 +361,7 @@ function voiceFor(lang) {
   return find(lang.toLowerCase()) || (lang === "mr-IN" ? find("hi") : null);
 }
 function speak() {
-  synth.cancel();
+  hush();
   if (synth.getVoices().length) { say(); return; }
   // Browsers load their voice list late; wait for it, but not for long.
   let done = false;
@@ -372,22 +372,35 @@ function speak() {
 function say() {
   // Short pieces: Chrome cuts off long utterances after about 15 seconds.
   const parts = d.text.split(/(?<=[.!?।])\\s+|\\n+/).filter(p => p.trim());
-  for (const p of parts) {
-    const u = new top_.SpeechSynthesisUtterance(p);
+  // One at a time, so a sentence that fails can be retried in the right order.
+  // __icRun changes when speech is stopped or replaced, which ends this run.
+  const run = top_.__icRun = Math.random();
+  const next = (i, retried) => {
+    if (i >= parts.length || top_.__icRun !== run) return;
+    const p = parts[i];
+    const u = top_.__icUtterance = new top_.SpeechSynthesisUtterance(p);
     u.lang = /[\\u0900-\\u097F]/.test(p) ? local : "en-IN";
     const v = voiceFor(u.lang);
     if (v) { u.voice = v; u.lang = v.lang; }
+    u.onend = () => next(i + 1, false);
+    u.onerror = e => {
+      if (e.error === "canceled" || e.error === "interrupted" || e.error === "not-allowed") return;
+      if (retried) next(i + 1, false);
+      else setTimeout(() => next(i, true), 300);
+    };
     synth.speak(u);
-  }
+  };
+  next(0, false);
 }
+function hush() { top_.__icRun = 0; synth.cancel(); }
 if (!synth) {
   note.textContent = "This browser cannot speak answers.";
 } else {
   document.getElementById("play").onclick = speak;
-  document.getElementById("stop").onclick = () => synth.cancel();
+  document.getElementById("stop").onclick = hush;
   // Go quiet when the user clears the chat.
   top_.document.addEventListener("click", e => {
-    if (e.target.closest('.st-key-clear')) synth.cancel();
+    if (e.target.closest('.st-key-clear')) hush();
   }, true);
   if (d.text) {
     document.getElementById("btns").hidden = false;
